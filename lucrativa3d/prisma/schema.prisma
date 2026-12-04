@@ -1,0 +1,129 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Plan {
+  FREE
+  PRO
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  businessName String?
+  phone        String?
+  plan         Plan     @default(FREE)
+  createdAt    DateTime @default(now())
+
+  settings  Settings?
+  printers  Printer[]
+  filaments Filament[]
+  channels  SalesChannel[]
+  quotes    Quote[]
+}
+
+/// Parâmetros padrão de custo e preço do usuário
+model Settings {
+  id               String  @id @default(cuid())
+  userId           String  @unique
+  user             User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  energyCostKwh    Float   @default(0.95) // R$/kWh
+  laborHourRate    Float   @default(25) // R$/hora de trabalho manual
+  failureRatePct   Float   @default(10) // % de impressões perdidas
+  wastePct         Float   @default(5) // % de filamento extra (purga, suportes, brim)
+  defaultMarkupPct Float   @default(100) // markup sobre o custo
+  taxPct           Float   @default(0) // impostos sobre a venda (ex.: Simples/MEI)
+  roundPrice       Boolean @default(true) // arredondar para final ,90
+  quoteValidDays   Int     @default(7)
+  quoteNotes       String? // texto padrão no orçamento ao cliente
+}
+
+model Printer {
+  id                 String   @id @default(cuid())
+  userId             String
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name               String
+  powerWatts         Float // consumo médio durante a impressão
+  purchasePrice      Float // R$
+  lifespanHours      Float    @default(5000) // horas até "pagar" a máquina
+  maintenancePerHour Float    @default(0.3) // R$/h (bicos, correias, PEI...)
+  archived           Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  quotes             Quote[]
+
+  @@index([userId])
+}
+
+model Filament {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String
+  material     String   @default("PLA") // PLA, PETG, ABS, ASA, TPU...
+  brand        String?
+  color        String?
+  spoolPrice   Float // R$ pagos no carretel (incluindo frete)
+  spoolWeightG Float    @default(1000)
+  archived     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// Canal de venda: venda direta, feira, Mercado Livre, Shopee...
+model SalesChannel {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  feePct    Float    @default(0) // comissão/taxa % sobre o preço
+  fixedFee  Float    @default(0) // R$ fixo por unidade vendida
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  quotes    Quote[]
+
+  @@index([userId])
+}
+
+model Quote {
+  id          String        @id @default(cuid())
+  number      Int // sequencial por usuário
+  userId      String
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title       String
+  clientName  String?
+  clientPhone String?
+  notes       String?
+  status      QuoteStatus   @default(DRAFT)
+  printerId   String?
+  printer     Printer?      @relation(fields: [printerId], references: [id], onDelete: SetNull)
+  channelId   String?
+  channel     SalesChannel? @relation(fields: [channelId], references: [id], onDelete: SetNull)
+  quantity    Int           @default(1)
+  /// Snapshot completo das entradas do cálculo (não muda se a impressora/filamento mudar depois)
+  inputs      Json
+  /// Resultado do cálculo (custos detalhados)
+  result      Json
+  unitCost    Float
+  unitPrice   Float
+  totalPrice  Float
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@unique([userId, number])
+  @@index([userId, createdAt])
+}
